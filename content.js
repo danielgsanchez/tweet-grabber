@@ -56,8 +56,12 @@
     if (e.source !== window) return;
     if (e.data?.source === 'tg-media') {
       for (const item of e.data.media) {
+        // X also sends short copies of posts without the video's files: they must not
+        // replace what was already known.
+        const known = mediaByKey.get(item.key);
+        const merged = known?.videoUrl && !item.videoUrl ? { ...item, videoUrl: known.videoUrl } : item;
         mediaByKey.delete(item.key); // so it counts as the newest
-        mediaByKey.set(item.key, item);
+        mediaByKey.set(item.key, merged);
       }
       // Maps keep insertion order, so the first keys are the oldest.
       for (const key of mediaByKey.keys()) {

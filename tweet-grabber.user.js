@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tweet Grabber
 // @namespace    https://github.com/danielgsanchez/tweet-grabber
-// @version      0.2.1
+// @version      0.2.2
 // @description  Download photos, videos and GIFs from X (Twitter) in their best quality, copy links to them, and copy post links without tracking.
 // @author       danielgsanchez
 // @license      MIT
@@ -149,9 +149,7 @@ function composeFilename(settings, { username, fileId, postId, isVideo, ext }) {
     return user?.core?.screen_name || user?.legacy?.screen_name || tweet.user?.screen_name || null;
   }
 
-  function addTweet(tweet, legacy, found) {
-    const media = legacy.extended_entities?.media;
-    if (!Array.isArray(media)) return;
+  function addTweet(tweet, legacy, media, found) {
     const tweetId = String(tweet.rest_id ?? legacy.id_str ?? '');
     const username = usernameOf(tweet);
     media.forEach((item, index) => {
@@ -174,21 +172,50 @@ function composeFilename(settings, { username, fileId, postId, isVideo, ext }) {
       for (const child of node) findMedia(child, found);
       return found;
     }
-    // GraphQL tweets keep their content in "legacy"; older APIs have it at the top, next
-    // to "user". Retweets repeat the original's media under the retweeter's name, so they
-    // are skipped: the original, nested inside, is found further down.
+    // X's current web app puts a tweet's media in "media_entities2". Before, GraphQL
+    // tweets kept it in "legacy", and older APIs at the top, next to "user". Retweets
+    // repeat the original's media under the retweeter's name, so they are skipped: the
+    // original, nested inside, is found further down.
     let legacy = null;
-    if (node.legacy?.extended_entities) legacy = node.legacy;
-    else if (node.extended_entities && node.user) legacy = node;
-    if (legacy && !legacy.retweeted_status_result && !legacy.retweeted_status) {
-      addTweet(node, legacy, found);
+    let media = null;
+    if (Array.isArray(node.media_entities2)) {
+      legacy = node.legacy || node;
+      media = node.media_entities2;
+    } else if (node.legacy?.extended_entities) {
+      legacy = node.legacy;
+    } else if (node.extended_entities && node.user) {
+      legacy = node;
     }
+    media ||= legacy?.extended_entities?.media;
+    const isRetweet = [node, legacy].some(
+      (n) => n && (n.retweeted_status_result || n.retweeted_status_results || n.retweeted_status),
+    );
+    if (Array.isArray(media) && !isRetweet) addTweet(node, legacy, media, found);
     for (const key in node) findMedia(node[key], found);
     return found;
   }
 
+  // Strings that hold JSON with media, written as JavaScript string literals: X's web app
+  // sends the first page's data that way, inside <script>s, instead of fetching it.
+  const STRING_LITERAL = /"((?:[^"\\]|\\.)*)"/g;
+
+  function harvestEmbedded(text) {
+    for (const [, literal] of text.matchAll(STRING_LITERAL)) {
+      if (!literal.includes('media_url_https')) continue;
+      try {
+        harvest(JSON.parse(`"${literal}"`));
+      } catch {
+        // Not a JSON string literal.
+      }
+    }
+  }
+
   function harvest(text) {
-    if (typeof text !== 'string' || !text.includes('"extended_entities"')) return;
+    if (typeof text !== 'string' || !text.includes('media_url_https')) return;
+    if (!text.includes('"media_url_https"')) {
+      harvestEmbedded(text);
+      return;
+    }
     let data;
     try {
       data = JSON.parse(text);
@@ -197,6 +224,27 @@ function composeFilename(settings, { username, fileId, postId, isVideo, ext }) {
     }
     harvestData(data);
   }
+
+  // The scripts with the first page's data remove themselves as soon as they run, so
+  // they are read as they are added. They are all in the page's HTML, so the watch ends
+  // once it has been read.
+  function harvestScripts(records) {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node.nodeName === 'SCRIPT' && !node.src) harvest(node.textContent);
+      }
+    }
+  }
+  const scriptWatcher = new MutationObserver(harvestScripts);
+  scriptWatcher.observe(document, { childList: true, subtree: true });
+  document.addEventListener(
+    'DOMContentLoaded',
+    () => {
+      harvestScripts(scriptWatcher.takeRecords());
+      scriptWatcher.disconnect();
+    },
+    { once: true },
+  );
 
   // ---------- Links without tracking ----------
 
@@ -346,8 +394,12 @@ function composeFilename(settings, { username, fileId, postId, isVideo, ext }) {
     if (e.source !== window) return;
     if (e.data?.source === 'tg-media') {
       for (const item of e.data.media) {
+        // X also sends short copies of posts without the video's files: they must not
+        // replace what was already known.
+        const known = mediaByKey.get(item.key);
+        const merged = known?.videoUrl && !item.videoUrl ? { ...item, videoUrl: known.videoUrl } : item;
         mediaByKey.delete(item.key); // so it counts as the newest
-        mediaByKey.set(item.key, item);
+        mediaByKey.set(item.key, merged);
       }
       // Maps keep insertion order, so the first keys are the oldest.
       for (const key of mediaByKey.keys()) {
