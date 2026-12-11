@@ -100,7 +100,8 @@
 
   // The scripts with the first page's data remove themselves as soon as they run, so
   // they are read as they are added. They are all in the page's HTML, so the watch ends
-  // once it has been read.
+  // once it has been read. If this runs later than that, as script managers sometimes
+  // do, they are gone and there is nothing to watch.
   function harvestScripts(records) {
     for (const record of records) {
       for (const node of record.addedNodes) {
@@ -108,16 +109,18 @@
       }
     }
   }
-  const scriptWatcher = new MutationObserver(harvestScripts);
-  scriptWatcher.observe(document, { childList: true, subtree: true });
-  document.addEventListener(
-    'DOMContentLoaded',
-    () => {
-      harvestScripts(scriptWatcher.takeRecords());
-      scriptWatcher.disconnect();
-    },
-    { once: true },
-  );
+  if (document.readyState === 'loading') {
+    const scriptWatcher = new MutationObserver(harvestScripts);
+    scriptWatcher.observe(document, { childList: true, subtree: true });
+    document.addEventListener(
+      'DOMContentLoaded',
+      () => {
+        harvestScripts(scriptWatcher.takeRecords());
+        scriptWatcher.disconnect();
+      },
+      { once: true },
+    );
+  }
 
   // ---------- Links without tracking ----------
 
