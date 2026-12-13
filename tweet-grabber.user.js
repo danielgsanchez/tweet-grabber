@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tweet Grabber
 // @namespace    https://github.com/danielgsanchez/tweet-grabber
-// @version      0.2.3
+// @version      0.2.4
 // @description  Download photos, videos and GIFs from X (Twitter) in their best quality, copy links to them, and copy post links without tracking.
 // @author       danielgsanchez
 // @license      MIT
