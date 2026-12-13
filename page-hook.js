@@ -27,19 +27,22 @@
     const username = usernameOf(tweet);
     media.forEach((item, index) => {
       if (!item?.media_url_https) return;
-      found.push({
-        key: mediaKey(item.media_url_https),
+      const key = mediaKey(item.media_url_https);
+      const videoUrl = item.type === 'photo' ? null : bestMp4(item);
+      const known = found.get(key);
+      found.set(key, {
+        key,
         tweetId,
         username,
         index: index + 1,
         count: media.length,
         imageUrl: item.media_url_https,
-        videoUrl: item.type === 'photo' ? null : bestMp4(item),
+        videoUrl: known?.videoUrl && !videoUrl ? known.videoUrl : videoUrl,
       });
     });
   }
 
-  function findMedia(node, found = []) {
+  function findMedia(node, found = new Map()) {
     if (!node || typeof node !== 'object') return found;
     if (Array.isArray(node)) {
       for (const child of node) findMedia(child, found);
@@ -60,10 +63,16 @@
       legacy = node;
     }
     media ||= legacy?.extended_entities?.media;
-    const isRetweet = [node, legacy].some(
-      (n) => n && (n.retweeted_status_result || n.retweeted_status_results || n.retweeted_status),
-    );
-    if (Array.isArray(media) && !isRetweet) addTweet(node, legacy, media, found);
+    if (Array.isArray(media)) {
+      const isRetweet =
+        node.retweeted_status_result ||
+        node.retweeted_status_results ||
+        node.retweeted_status ||
+        legacy?.retweeted_status_result ||
+        legacy?.retweeted_status_results ||
+        legacy?.retweeted_status;
+      if (!isRetweet) addTweet(node, legacy, media, found);
+    }
     for (const key in node) findMedia(node[key], found);
     return found;
   }
@@ -129,7 +138,7 @@
   const X_LINK = /https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^\s"'<>]+/g;
 
   function cleanLinks(text) {
-    if (typeof text !== 'string') return text;
+    if (typeof text !== 'string' || !text.includes('/status/')) return text;
     let cleaned = false;
     const result = text.replace(X_LINK, (link) => {
       let url;
@@ -181,8 +190,10 @@
   const isApiUrl = (url) => /\/i\/api\/|\/graphql\//.test(url);
 
   function harvestData(data) {
-    const media = findMedia(data);
-    if (media.length) window.postMessage({ source: 'tg-media', media }, location.origin);
+    const mediaMap = findMedia(data);
+    if (mediaMap.size) {
+      window.postMessage({ source: 'tg-media', media: [...mediaMap.values()] }, location.origin);
+    }
   }
 
   const originalFetch = window.fetch;

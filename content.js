@@ -276,6 +276,7 @@
   let pointer = null;
 
   function refreshButton() {
+    if (document.hidden) return;
     const media = pointer && mediaAt(pointer.x, pointer.y);
     const part = media && visiblePart(media);
     if (part) {
